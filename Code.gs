@@ -1,5 +1,5 @@
-// MUNGMING Share · Google Apps Script V8. Run setup from the editor, never from the web.
-// Use the Drive API with drive.file and script.external_request in appsscript.json.
+// MUNGMING Share · Public API version only. Do not include Owner.gs here.
+// Run setup in the editor once to initialize the private Drive folder.
 const FILES_ = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD_ = 'https://www.googleapis.com/upload/drive/v3/files?';
 const FOLDER_TYPE_ = 'application/vnd.google-apps.folder';
@@ -23,14 +23,7 @@ function setup() {
     }
     checkFolder_(folder);
     store.setProperty('SHARE_FOLDER_ID', folder);
-    if (store.getProperty('SHARE_KEY_HASH')) {
-      console.log('ตั้งค่าแล้ว หากต้องการออกกุญแจใหม่ ให้ลบ SHARE_KEY_HASH แล้วเรียก setup อีกครั้ง');
-      return;
-    }
-    const key = secret_();
-    store.setProperty('SHARE_KEY_HASH', hash_(key));
-    console.log('กุญแจสร้างห้อง แสดงครั้งเดียว เก็บไว้เป็นความลับ');
-    console.log(key);
+    console.log('โฟลเดอร์พร้อมใช้งาน เข้าสู่ระบบด้วยบัญชี Google ของเจ้าของเพื่อสร้างห้อง');
   });
 }
 
@@ -98,9 +91,27 @@ function cleanRoom_(db, code) {
   });
 }
 
+function hexDigest_(value) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, value)
+    .map(n => ('0' + (n & 255).toString(16)).slice(-2)).join('');
+}
+
+// Called under the same script lock as room creation. The private deployment
+// stores only a hash of each ticket and the browser's proof challenge.
+function redeemLogin_(db, req, now) {
+  const valid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  check_(valid(req.ticket) && valid(req.verifier), 403);
+  const key = 'LOGIN_' + hexDigest_(req.ticket);
+  const login = JSON.parse(db[key] || 'null');
+  check_(login && Number.isSafeInteger(login.until) && now < login.until &&
+    login.challenge === hexDigest_(req.verifier), 403);
+  PropertiesService.getScriptProperties().deleteProperty(key);
+  delete db[key];
+}
+
 function create_(db, req) {
-  check_(authorized_(req.key, db.SHARE_KEY_HASH), 403);
   const now = Date.now();
+  redeemLogin_(db, req, now);
   Object.keys(db).filter(k => /^R_[A-Z0-9]{6}$/.test(k)).forEach(k => {
     if (JSON.parse(db[k]).expiresAt <= now) cleanRoom_(db, k.slice(2));
   });
