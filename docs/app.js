@@ -45,7 +45,7 @@ function message(s,fail=false) {
 function errorText(status){
   return ({
     400:t('ตรวจชื่อไฟล์ ขนาดไฟล์ หรือความยาวข้อความ','Check file name, size or message length.'),
-    403:t('ตรวจสอบกุญแจเจ้าของห้องและสิทธิ์เข้าใช้','Check the host key and permissions.'),
+    403:t('กรุณายืนยันด้วยบัญชี Google ของเจ้าของอีกครั้งในแท็บเดิม','Please confirm the owner’s Google account again in the same tab.'),
     404:t('ไม่พบห้องนี้ หรือห้องปิดไปแล้ว','Room not found or already closed.'),
     413:t('สูงสุด 50 MB ต่อไฟล์ หรือ 8,000 ไบต์ต่อข้อความ','Limit of 50 MB per file or 8,000 bytes per message.'),
     429:t('ถึงขีดจำกัดการใช้งาน ลองใหม่ภายหลัง','Usage limit reached. Try again later.')
@@ -83,7 +83,7 @@ function privacy(){
 }
 function help(){
   modal(t('วิธีใช้งาน','How to share'),`<div class="guide">
-    <div>${icon('plus')}<p><b>${t('สร้างห้องบนคอมพิวเตอร์','Create a room')}</b>${t('เจ้าของกด “สร้างห้องใหม่” และกรอกกุญแจส่วนตัว จากนั้นแสดง QR ให้ผู้เข้าร่วมสแกน','The host chooses Create room, enters the owner key, and shows the QR code.')}</p></div>
+    <div>${icon('plus')}<p><b>${t('สร้างห้องบนคอมพิวเตอร์','Create a room')}</b>${t('กด “สร้างห้องด้วย Google” เลือกบัญชีเจ้าของ Drive แล้วกด “ยืนยันและเปิดห้อง” จากนั้นแสดง QR ให้ผู้เข้าร่วมสแกน','Choose Create with Google, sign in as the Drive owner and confirm. Show the QR code to your guests.')}</p></div>
     <div>${icon('qr')}<p><b>${t('ใช้กล้องมือถือสแกน QR','Scan the QR code')}</b>${info.mode==='lan'?t('ต่อ Wi-Fi เดียวกัน แล้วสแกน QR หรือเปิดที่อยู่ด้านล่างและกรอกรหัสห้อง','Use the same Wi-Fi and scan the QR code or visit the address below to enter the room code.'):t('หรือเปิดเว็บนี้แล้วใส่รหัสห้อง 6 ตัว ใช้ได้ทั้ง Wi-Fi และเน็ตมือถือ','Or open this site and enter the 6-character code on Wi-Fi or mobile data.')}</p></div>
     <div>${icon('upload')}<p><b>${t('เริ่มแชร์ได้ทันที','Start sharing')}</b>${t('เลือกหลายไฟล์ได้ สูงสุดไฟล์ละ 50 MB หรือส่งข้อความและลิงก์ ทุกคนที่มีรหัสจะดูและดาวน์โหลดได้','Select several files up to 50 MB each, or send text and links. Everyone with the code can see and download them.')}</p></div>
     </div><div class="notice">${t('ห้องปิดทุกเที่ยงคืนตามเวลาไทย ','Rooms close at midnight in Bangkok. ')}${privacy()}</div>
@@ -113,9 +113,9 @@ function home(error=''){
   app.innerHTML=`<div class="lobby">
     <img class="art" src="./art.svg" alt="" width="600" height="256">
     <h1>${t('แชร์ไฟล์<span>ข้ามเครื่อง</span>','Share <span>across devices</span>')}</h1>
-    <p class="subtitle">${t('เข้าห้องแล้วส่งไฟล์ ลิงก์ และข้อความได้โดยไม่ต้องล็อกอิน','Send files, links and text instantly. No login needed.')}</p>
+    <p class="subtitle">${t('ผู้เข้าร่วมส่งไฟล์ ลิงก์ และข้อความได้โดยไม่ต้องล็อกอิน','Guests can send files, links and text without signing in.')}</p>
     <section class="panel start">
-      <button class="primary create wide" id="create">${icon('plus')}${t('สร้างห้องใหม่','Create room')}</button>
+      <button class="primary create wide" id="create">${icon('plus')}${t('สร้างห้องด้วย Google','Create with Google')}</button>
       <div class="divider">${t('หรือเข้าร่วมด้วยรหัส','or join with a code')}</div>
       <form id="join"><label class="codebox">${icon('hash')}<input aria-label="${t('รหัสห้อง','Room code')}" id="code" placeholder="${t('รหัสห้อง 6 ตัว','6-character code')}" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" required dir="ltr"></label>
         <button class="join">${t('เข้าห้อง','Join room')}</button></form>
@@ -131,17 +131,21 @@ function home(error=''){
     if(input.value.length!==6){$('#error').textContent=t('กรุณากรอกรหัสห้องให้ครบ 6 ตัว','Enter all 6 characters.');input.focus();return}
     enter(input.value)
   }
-  $('#create').onclick=()=>enter()
+  $('#create').onclick=async event=>{
+    const button=event.currentTarget
+    button.disabled=true
+    try{await startGoogleLogin()}
+    catch{$('#error').textContent=t('เปิด Google ไม่ได้ กรุณาเปิดเว็บในเบราว์เซอร์ที่อนุญาตให้เก็บข้อมูลในแท็บ','Please use a browser that allows session storage.')}
+    finally{button.disabled=false}
+  }
 }
 async function enter(code){
   const operation=++pollId
-  const leave=()=>document.querySelectorAll('.start button').forEach(btn=>btn.disabled=false)
   document.querySelectorAll('.start button').forEach(btn=>btn.disabled=true)
   try{
     let created
     if(!code){
-      created=await request('rooms','POST')
-      if(!created){leave();return}
+      created=await finishGoogleLogin()
       code=created.code
       store('room:'+code,created.owner)
     }
@@ -406,7 +410,8 @@ async function init(){
     app.innerHTML=`<section class="panel start"><h2>${icon('folder')} MUNGMING Share</h2><p>รอเจ้าของเว็บเชื่อม Google Drive</p><p class="notice">ยังสร้างห้องหรือส่งไฟล์ไม่ได้ กรุณาตั้งค่า URL ของ Google Apps Script ใน config.js ให้เรียบร้อยก่อนเปิดใช้งาน</p></section>`
     return
   }
-  if(code&&/^[A-Z0-9]{6}$/.test(code))await enter(code)
+  if(location.hash.startsWith('#ticket='))await enter()
+  else if(code&&/^[A-Z0-9]{6}$/.test(code))await enter(code)
   else home()
 }
 init()

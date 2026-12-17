@@ -18,34 +18,42 @@ async function apiDrive(action,data={}) {
   return result
 }
 
-function newKeyDialog() {
-  return new Promise(resolve=>{
-    modal(t('เปิดห้องรับไฟล์เข้า Drive','Receive files in Drive'),`<p>${t('ใส่กุญแจที่ได้ตอนตั้งค่า ไฟล์ที่ผู้เข้าร่วมส่งจะบันทึกลง Google Drive ของคุณ','Enter your host key. Files will use storage on your Drive.')}</p>
-      <form id="host"><input type="password" id="key" placeholder="${t('กุญแจเจ้าของ','Host key')}" aria-label="${t('กุญแจเจ้าของ','Host key')}" class="wide" required maxlength="256" autocomplete="off">
-      <button class="wide primary">${t('สร้างห้อง','Create room')}</button></form>`)
-    $('#key').focus()
-    dialog.addEventListener('close',()=>{if($('#key'))$('#key').value='';resolve(null)},{once:true})
-    $('#host').onsubmit=e=>{
-      e.preventDefault()
-      const key=$('#key').value.trim()
-      if(!key)return
-      $('#key').value=''
-      resolve(key)
-      dialog.close()
-    }
-  })
+// Keep the proof in this tab, never in an invitation or a public URL.
+const loginSlot='mungming-share:google'
+const hexBytes=bytes=>Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')
+async function challengeFor(verifier){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))
+  return hexBytes(new Uint8Array(digest))
 }
-
-async function createDriveRoom(){
-  const key=await newKeyDialog()
-  if(!key)return
-  const result=await apiDrive('create',{key})
+async function startGoogleLogin(){
+  if(!endpointPattern.test(window.SHARE_LOGIN)||window.SHARE_LOGIN===window.SHARE_ENDPOINT)
+    throw new Error('Invalid Google sign-in URL')
+  const verifier=hexBytes(crypto.getRandomValues(new Uint8Array(32)))
+  const target=new URL(window.SHARE_LOGIN)
+  target.searchParams.set('challenge',await challengeFor(verifier))
+  target.searchParams.set('lang',documentLanguage())
+  sessionStorage.setItem(loginSlot,JSON.stringify({verifier,started:Date.now()}))
+  location.assign(target.href)
+}
+function documentLanguage(){
+  return typeof document!=='undefined' && document.documentElement.lang==='en'?'en':'th'
+}
+async function finishGoogleLogin(){
+  const params=new URLSearchParams(location.hash.slice(1))
+  history.replaceState({},'',pageBase)
+  const state=sessionStorage.getItem(loginSlot)
+  sessionStorage.removeItem(loginSlot)
+  const {verifier,started}=JSON.parse(state||'{}')
+  const ticket=params.get('ticket'), challenge=params.get('challenge'),age=Date.now()-started
+  if(!/^[a-f0-9]{64}$/.test(ticket)||!/^[a-f0-9]{64}$/.test(verifier)||
+      !Number.isSafeInteger(started)||age<0||age>600000||challenge!==await challengeFor(verifier))
+    throw Object.assign(new Error('Expired or invalid sign-in'),{status:403})
+  const result=await apiDrive('create',{ticket,verifier})
   return {...result,url:publicRoom(result.code)}
 }
 async function request(path,method='GET',body,owner){
   const [,code,action,id]=path.split('/')
   if(path==='info')return {mode:'drive',drive:true,url:pageBase}
-  if(path==='rooms' && method==='POST')return createDriveRoom()
   if(method==='DELETE')return apiDrive(action==='items'?'remove':'close',{code,owner,id})
   if(action==='text')return apiDrive('text',{code,text:body.text})
   if(action==='files')return readFileFromDrive(code,id)
